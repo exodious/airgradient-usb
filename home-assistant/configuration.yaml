@@ -1,0 +1,6 @@
+# Add this to Home Assistant's own configuration.yaml; don't replace that file.
+# If it already has a homeassistant: or packages: line, add only what's missing
+# under it.
+homeassistant:
+  packages:
+    airgradient: !include airgradient.yaml

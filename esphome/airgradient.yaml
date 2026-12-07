@@ -1,0 +1,106 @@
+esphome:
+  name: airgradient
+  friendly_name: AirGradient
+  min_version: 2025.9.0
+  name_add_mac_suffix: false
+
+esp8266:
+  board: d1_mini
+
+# No Wi-Fi, API or OTA: readings go to Home Assistant as JSON over USB.
+# Logging is off on USB so only the JSON is sent.
+logger:
+  baud_rate: 0
+
+i2c:
+  sda: D2
+  scl: D1
+  frequency: 100kHz
+
+font:
+  - file: "gfonts://Open+Sans"
+    id: opensans
+    size: 12
+
+display:
+  - platform: ssd1306_i2c
+    id: oled
+    address: 0x3c
+    rotation: 180°
+    model: "SH1106 128x64"
+    # The default is every second. The screen shares its wires with the
+    # temperature sensor, and that connection is known to hang.
+    update_interval: 5s
+    pages:
+      - id: page1
+        lambda: |-
+          it.printf(0, 0, id(opensans), "CO2: %.0fppm", id(co2).state);
+          it.printf(0, 15, id(opensans), "PM25: %3.1f", id(pm25).state);
+          it.printf(0, 30, id(opensans), "Humidity: %3.1f%%", id(humidity).state);
+          it.printf(0, 45, id(opensans), "Temperature: %3.1fF", id(temp).state * (9.0f / 5.0f) + 32.0f);
+# Maybe add a page later
+
+interval:
+  # One line every 5 seconds; a reading that is missing or 5 minutes old is sent as null.
+  - interval: 5s
+    then:
+      - uart.write:
+          id: uart_usb
+          data: !lambda |-
+            auto num = [](float v) { return std::isnan(v) ? std::string("null") : str_sprintf("%.1f", v); };
+            std::string line = "{\"co2\":" + num(id(co2).state) + ",\"pm25\":" + num(id(pm25).state) +
+                               ",\"temp\":" + num(id(temp).state) + ",\"humidity\":" + num(id(humidity).state) + "}\n";
+            return std::vector<uint8_t>(line.begin(), line.end());
+
+uart:
+  - rx_pin: D5
+    tx_pin: D6
+    baud_rate: 9600
+    id: uart_1
+
+  - rx_pin: D4
+    tx_pin: D3
+    baud_rate: 9600
+    id: uart_2
+
+  # The USB port, at the speed of the chip's own startup text.
+  - tx_pin: TX
+    baud_rate: 74880
+    id: uart_usb
+
+sensor:
+  - platform: sht3xd
+    temperature:
+      id: temp
+      name: Temperature
+      filters:
+        - timeout: 5min
+      # No reading for 5 minutes: restart once to try to free the hung wires.
+      on_value:
+        - lambda: |-
+            if (std::isnan(x)) App.safe_reboot();
+    humidity:
+      id: humidity
+      name: Humidity
+      filters:
+        - timeout: 5min
+    address: 0x44
+    update_interval: 10s
+
+  - platform: pmsx003
+    type: PMSX003
+    uart_id: uart_1
+    pm_2_5:
+      id: pm25
+      name: Particulate Matter <2.5µm Concentration
+      filters:
+        - timeout: 5min
+
+  - platform: senseair
+    uart_id: uart_2
+    co2:
+      id: co2
+      name: SenseAir CO2 Value
+      filters:
+        - timeout: 5min
+    update_interval: 60s

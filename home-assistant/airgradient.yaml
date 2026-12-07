@@ -1,0 +1,72 @@
+# Home Assistant package: the AirGradient's readings over USB.
+# Put this file beside configuration.yaml; see configuration.yaml here for the
+# lines that load it. Replace PASTE_YOURS_HERE below with your unit's port.
+
+# Waits for the unit's next line, ignoring anything that isn't a reading, such
+# as its startup text. It reopens the port each time, so unplugging is fine.
+command_line:
+  - sensor:
+      name: AirGradient USB
+      unique_id: airgradient_usb
+      value_template: "{{ 'ok' if value_json else 'no data' }}"
+      json_attributes: [co2, pm25, temp, humidity]
+      command: |
+        python3 -c '
+        import json, time
+        from serialx import PinState, Serial
+        found = "{}"
+        end = time.monotonic() + 8
+        try:
+            # Leaving these two pins alone keeps the unit from being reset.
+            with Serial("/dev/serial/by-id/PASTE_YOURS_HERE", 74880,
+                        dtr_on_close=PinState.UNDEFINED, rts_on_close=PinState.UNDEFINED) as port:
+                while found == "{}":
+                    line = port.read_until(timeout=end - time.monotonic())
+                    try:
+                        if "co2" in json.loads(line):
+                            found = line.decode()
+                    except (ValueError, TypeError):
+                        pass
+        except Exception:
+            pass
+        print(found)'
+
+# Each reading goes unavailable after 5 minutes without a line from the unit.
+template:
+  - sensor:
+      - name: AirGradient CO2
+        unique_id: airgradient_usb_co2
+        device_class: carbon_dioxide
+        state_class: measurement
+        unit_of_measurement: ppm
+        state: "{{ state_attr('sensor.airgradient_usb', 'co2') | int }}"
+        availability: >-
+          {{ state_attr('sensor.airgradient_usb', 'co2') is number
+             and now() - states.sensor.airgradient_usb.last_reported < timedelta(minutes=5) }}
+      - name: AirGradient PM2.5
+        unique_id: airgradient_usb_pm25
+        device_class: pm25
+        state_class: measurement
+        unit_of_measurement: µg/m³
+        state: "{{ state_attr('sensor.airgradient_usb', 'pm25') }}"
+        availability: >-
+          {{ state_attr('sensor.airgradient_usb', 'pm25') is number
+             and now() - states.sensor.airgradient_usb.last_reported < timedelta(minutes=5) }}
+      - name: AirGradient Temperature
+        unique_id: airgradient_usb_temperature
+        device_class: temperature
+        state_class: measurement
+        unit_of_measurement: °C
+        state: "{{ state_attr('sensor.airgradient_usb', 'temp') }}"
+        availability: >-
+          {{ state_attr('sensor.airgradient_usb', 'temp') is number
+             and now() - states.sensor.airgradient_usb.last_reported < timedelta(minutes=5) }}
+      - name: AirGradient Humidity
+        unique_id: airgradient_usb_humidity
+        device_class: humidity
+        state_class: measurement
+        unit_of_measurement: "%"
+        state: "{{ state_attr('sensor.airgradient_usb', 'humidity') }}"
+        availability: >-
+          {{ state_attr('sensor.airgradient_usb', 'humidity') is number
+             and now() - states.sensor.airgradient_usb.last_reported < timedelta(minutes=5) }}
